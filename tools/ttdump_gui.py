@@ -8,8 +8,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import queue
+import subprocess
 import sys
 import threading
 import tkinter as tk
@@ -208,20 +210,21 @@ def inspect_ttdump_file(path: Path) -> InspectionResult:
                 in_l = (m - lines_s[li]) < int(active_line_us * 1e6)
                 cpl = np.bincount(li[in_l], minlength=lines_s.size).astype(float)
                 cpl -= cpl.mean()
-                best_h: int | None = None
-                best_corr = 0.7
+                corrs: list[tuple[int, float]] = []
                 for h in (64, 128, 256, 512, 1024):
                     if cpl.size >= 2 * h:
                         a, b = cpl[:-h], cpl[h:]
                         if np.std(a) > 0 and np.std(b) > 0:
-                            corr = float(np.corrcoef(a, b)[0, 1])
-                            if corr > best_corr:
-                                best_corr = corr
-                                best_h = h
-                                # Prefer smallest fundamental period with high corr
-                                if corr > 0.95:
-                                    break
-                suggested_height = best_h
+                            corrs.append((h, float(np.corrcoef(a, b)[0, 1])))
+                if corrs:
+                    max_corr = max(c for _, c in corrs)
+                    if max_corr >= 0.65:
+                        # Pick the smallest (fundamental) period close to max_corr,
+                        # since integer multiples (2*h, 4*h) also correlate strongly.
+                        for h, c in corrs:
+                            if c >= max_corr - 0.05 and c >= 0.65:
+                                suggested_height = h
+                                break
 
         if suggested_height is not None and active_line_us is not None and active_line_us > 0:
             pixel_time_s = (active_line_us * 1e-6) / suggested_height
@@ -246,6 +249,60 @@ def inspect_ttdump_file(path: Path) -> InspectionResult:
         suggested_height=suggested_height,
         suggested_pixel_rate_hz=suggested_pixel_rate_hz,
     )
+
+
+def parse_mm_metadata(path: Path) -> dict[str, Any]:
+    """Extract OpenScan-Swabian parameters from a Micro-Manager *_metadata.txt file."""
+    data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    summary = data.get("Summary", {})
+    out: dict[str, Any] = {}
+
+    if "Width" in summary:
+        out["width"] = int(summary["Width"])
+    if "Height" in summary:
+        out["height"] = int(summary["Height"])
+    if "Frames" in summary:
+        out["num_frames"] = int(summary["Frames"])
+
+    frame_keys = [k for k in data if k.startswith("FrameKey")]
+    if not frame_keys:
+        return out
+    fk = data[frame_keys[0]]
+
+    def find_suffix(suffix: str) -> str | None:
+        for k, v in fk.items():
+            if k.endswith(suffix):
+                return str(v)
+        return None
+
+    pixel_rate = find_suffix("-PixelRateHz")
+    if pixel_rate is not None:
+        out["pixel_rate_hz"] = float(pixel_rate)
+
+    for key, suffix, conv in (
+        ("line_clock_channel", "-LineClockInput", int),
+        ("sync_channel", "-SyncInput", int),
+        ("sync_delay_ns", "-SyncDelay_ns", float),
+        ("line_delay_ns", "-LineDelay_ns", float),
+        ("max_photon_pulse_width_ns", "-MaxPhotonPulseWidth_ns", float),
+        ("max_diff_time_ns", "-MaxDiffTime_ns", float),
+        ("histogram_bins", "-HistogramBins", int),
+        ("histogram_bin_width_ps", "-HistogramBinWidth_ps", int),
+    ):
+        val = find_suffix(suffix)
+        if val is not None:
+            out[key] = conv(val)
+
+    detectors: list[int] = []
+    for slot in range(4):
+        en = find_suffix(f"-EnableDetector{slot}")
+        ch = find_suffix(f"-Detector{slot}Input")
+        if en is not None and en.lower() in ("yes", "true", "1") and ch is not None:
+            detectors.append(int(ch))
+    if detectors:
+        out["detector_channels"] = detectors
+
+    return out
 
 
 def _render_channel_image(img_2d: np.ndarray, size: int = 240) -> Image.Image:
@@ -335,7 +392,11 @@ class TTDumpApp(tk.Tk):
         self.detect_btn = ttk.Button(
             file_frame, text="Auto-detect", command=self._start_inspect
         )
-        self.detect_btn.pack(side=tk.LEFT)
+        self.detect_btn.pack(side=tk.LEFT, padx=(0, 6))
+        self.meta_btn = ttk.Button(
+            file_frame, text="Load MM Metadata...", command=self._load_mm_metadata
+        )
+        self.meta_btn.pack(side=tk.LEFT)
 
         # --- Middle: Paned left (params + outputs) / right (preview) ---
         body = ttk.Frame(outer)
@@ -464,7 +525,12 @@ class TTDumpApp(tk.Tk):
         self.run_btn = ttk.Button(
             act, text="Process & Save", command=self._start_process
         )
-        self.run_btn.pack(side=tk.LEFT, padx=(0, 10))
+        self.run_btn.pack(side=tk.LEFT, padx=(0, 6))
+
+        self.view_btn = ttk.Button(
+            act, text="Open in Hist Viewer", command=self._open_in_viewer
+        )
+        self.view_btn.pack(side=tk.LEFT, padx=(0, 10))
 
         self.progress = ttk.Progressbar(act, mode="indeterminate")
         self.progress.pack(side=tk.LEFT, fill=tk.X, expand=True)
@@ -492,6 +558,7 @@ class TTDumpApp(tk.Tk):
         self.run_btn.configure(state=state)
         self.detect_btn.configure(state=state)
         self.browse_in_btn.configure(state=state)
+        self.meta_btn.configure(state=state)
         if busy:
             self.progress.start(12)
         else:
@@ -515,6 +582,74 @@ class TTDumpApp(tk.Tk):
         )
         if filename:
             self._set_input_path(Path(filename))
+            self._start_inspect()
+
+    def _load_mm_metadata(self) -> None:
+        initial = Path(self.input_var.get()).parent if self.input_var.get() else TOOLS_DIR.parent
+        filename = filedialog.askopenfilename(
+            title="Select Micro-Manager Metadata File (*_metadata.txt)",
+            initialdir=str(initial),
+            filetypes=[
+                ("Micro-Manager metadata", "*_metadata.txt *.txt"),
+                ("All files", "*.*"),
+            ],
+        )
+        if not filename:
+            return
+        try:
+            meta = parse_mm_metadata(Path(filename))
+        except Exception as exc:
+            messagebox.showerror("Metadata error", f"Failed to parse metadata:\n{exc}")
+            return
+        self._apply_mm_metadata(meta, Path(filename).name)
+
+    def _apply_mm_metadata(self, meta: dict[str, Any], source_name: str) -> None:
+        if "width" in meta:
+            self.width_var.set(str(meta["width"]))
+        if "height" in meta:
+            self.height_var.set(str(meta["height"]))
+        if "num_frames" in meta:
+            self.num_frames_var.set(str(meta["num_frames"]))
+        if "pixel_rate_hz" in meta:
+            self.dwell_mode_var.set("rate")
+            self.pixel_rate_var.set(f"{meta['pixel_rate_hz']:g}")
+            self.pixel_time_ps_var.set(str(round(1e12 / meta["pixel_rate_hz"])))
+        if "line_clock_channel" in meta:
+            self.line_clock_var.set(str(meta["line_clock_channel"]))
+        if "sync_channel" in meta:
+            self.sync_ch_var.set(str(meta["sync_channel"]))
+        if "detector_channels" in meta:
+            self.detectors_var.set(", ".join(str(c) for c in meta["detector_channels"]))
+        if "sync_delay_ns" in meta:
+            self.sync_delay_ns_var.set(f"{meta['sync_delay_ns']:g}")
+        if "line_delay_ns" in meta:
+            self.line_delay_ns_var.set(f"{meta['line_delay_ns']:g}")
+        if "max_photon_pulse_width_ns" in meta:
+            self.max_pulse_ns_var.set(f"{meta['max_photon_pulse_width_ns']:g}")
+        if "max_diff_time_ns" in meta:
+            self.max_diff_ns_var.set(f"{meta['max_diff_time_ns']:g}")
+        if "histogram_bins" in meta:
+            self.hist_bins_var.set(str(meta["histogram_bins"]))
+        if "histogram_bin_width_ps" in meta:
+            self.hist_bin_width_ps_var.set(str(meta["histogram_bin_width_ps"]))
+        self._log(f"Loaded settings from {source_name}: {meta}")
+
+    def _open_in_viewer(self) -> None:
+        hist_str = self.hist_out_var.get().strip()
+        if not hist_str or not Path(hist_str).is_file():
+            messagebox.showwarning(
+                "No histogram file",
+                "Save a histogram file first (or set its path in Outputs).",
+            )
+            return
+        cmd = [
+            sys.executable,
+            str(TOOLS_DIR / "hist_viewer.py"),
+            hist_str,
+            "--bin-width-ps",
+            self.hist_bin_width_ps_var.get().strip() or "50",
+        ]
+        subprocess.Popen(cmd)
 
     def _browse_hist_out(self) -> None:
         initial = self.hist_out_var.get() or self.input_var.get()

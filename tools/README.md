@@ -79,9 +79,10 @@ python tools/ttdump_gui.py
 ```
 
 #### Features
-- **Auto-detect**: Scans the selected `.ttdump[.zst]` file to infer sync channel, line clock channel, detector channels and pulse polarity, sync period (`SyncDelay_ns`), active line duration, frame height (via line-count autocorrelation), and pixel rate.
+- **Auto-detect** (runs automatically when browsing for a file): Scans the selected `.ttdump[.zst]` file to infer sync channel, line clock channel, detector channels and pulse polarity, sync period (`SyncDelay_ns`), active line duration, frame height (via fundamental line-count autocorrelation), and pixel rate.
+- **Load MM Metadata...**: Loads exact acquisition parameters directly from a Micro-Manager `*_metadata.txt` file (including `HistogramBinWidth_ps`, `SyncInput`, `PixelRateHz`, `Frames`, etc.).
 - **Parameter editor**: Adjust geometry, channel mapping, timing delays, and histogram binning before processing.
-- **Channel preview**: Displays each detector channel's time-summed intensity image side-by-side with total photon counts, max pixel intensity, and peak decay bin.
+- **Channel preview & Open in Hist Viewer**: Displays each detector channel's time-summed intensity image side-by-side and lets you open the saved `.hist.zst` directly in `hist_viewer.py`.
 
 ---
 
