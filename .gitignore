@@ -5,3 +5,5 @@
 builddir/
 *.osdev
 test-file/
+__pycache__/
+*.py[cod]

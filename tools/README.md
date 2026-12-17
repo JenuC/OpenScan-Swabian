@@ -103,7 +103,24 @@ python tools/hist_viewer.py test-file/trial1/FLIM_0004.hist.zst
 
 ---
 
-### 4. `print_ttdump.py` — Human-Readable Tag Dumper
+### 4. `hist_to_tiff_gui.py` — Batch `.hist.zst` to Lossless TIFF Converter
+
+Tkinter GUI for batch-converting multiple `.hist` / `.hist.zst` files (selected individually or scanned from a folder/subfolders) into lossless compressed ImageJ-compatible TIFFs:
+- **Lossless compression**: `zlib` (DEFLATE, default — opens directly in ImageJ/Fiji, Bio-Formats, FLIMJ, Python, MATLAB), `zstd`, `lzma`, or `none`.
+- **Output layouts**:
+  - Combined 4D ImageJ hyperstack (`TCYX`: `bins × channels × height × width`)
+  - Or split per-channel 3D stacks (`_ch0.tif`, `_ch1.tif`, ... in `TYX`)
+  - Optional time-summed multi-channel intensity TIFF (`_intensity.tif`, `CYX`)
+- **Shape detection**: Auto-detects `(C, H, W, B)` per file or uses a manual shape.
+
+#### Launch
+```bash
+python tools/hist_to_tiff_gui.py
+```
+
+---
+
+### 5. `print_ttdump.py` — Human-Readable Tag Dumper
 
 Prints raw `.ttdump` or `.ttdump.zst` records as text for low-level debugging:
 
@@ -113,6 +130,6 @@ python tools/print_ttdump.py path/to/data_0000.ttdump.zst -n 50
 
 ---
 
-### 5. `dump_graph.cpp` — Processing Graph Visualizer
+### 6. `dump_graph.cpp` — Processing Graph Visualizer
 
 Built by Meson into `builddir/dump_graph.exe`; outputs the C++ `libtcspc` processing graph in Graphviz DOT format (see the root `README.md` for build instructions).
