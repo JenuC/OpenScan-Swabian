@@ -85,7 +85,24 @@ python tools/ttdump_gui.py
 
 ---
 
-### 3. `print_ttdump.py` — Human-Readable Tag Dumper
+### 3. `hist_viewer.py` — Interactive `.hist.zst` Viewer
+
+Tkinter + Matplotlib viewer for inspecting `.hist` / `.hist.zst` files directly:
+- Displays all detector channels' **2D intensity images** (summed over time bins) side-by-side with colormap and contrast controls (`Auto 1-99.5%`, `Min-Max`, `Log1p`).
+- Plots the **time-axis decay histogram** summed spatially across all pixels for every channel overlaid (linear or log Y-axis, nanoseconds or bin index).
+- Click or drag on any channel image to inspect the decay curve of a single pixel or rectangular ROI, or reset to the full image.
+- Auto-suggests valid `(channels, height, width, bins)` shapes from the decompressed file size and lets you export multi-channel time-summed intensity images (`.tif` / `.npy`).
+
+#### Launch
+```bash
+python tools/hist_viewer.py
+# Or open a specific file directly:
+python tools/hist_viewer.py test-file/trial1/FLIM_0004.hist.zst
+```
+
+---
+
+### 4. `print_ttdump.py` — Human-Readable Tag Dumper
 
 Prints raw `.ttdump` or `.ttdump.zst` records as text for low-level debugging:
 
@@ -95,6 +112,6 @@ python tools/print_ttdump.py path/to/data_0000.ttdump.zst -n 50
 
 ---
 
-### 4. `dump_graph.cpp` — Processing Graph Visualizer
+### 5. `dump_graph.cpp` — Processing Graph Visualizer
 
 Built by Meson into `builddir/dump_graph.exe`; outputs the C++ `libtcspc` processing graph in Graphviz DOT format (see the root `README.md` for build instructions).
